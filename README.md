@@ -1,6 +1,6 @@
 # Agent de recherche documentaire (Projet N°1 — Catalogue)
 
-**Module :** Développement et déploiement d'applications intelligentes (EMSI Casablanca — 4IAD G3)
+**Module :** Développement et déploiement d'applications intelligentes (EMSI Casablanca — 5IAD G3)
 **Sujet du catalogue :** N°1 — Agent de recherche documentaire (Catégorie : Connaissance et RAG)
 **Binôme :**
 - **Mohammed Amine Elkhaldy** (`@elkhaldymohamed16-alt`) — Architecture, moteur RAG, API et intégration
