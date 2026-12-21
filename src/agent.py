@@ -1,130 +1,237 @@
 #!/usr/bin/env python
-"""Squelette exécutable de l'agent de recherche documentaire (Semaine 1 — S1-4).
+"""Façade principale de l'agent de recherche documentaire (modulaire v2)."""
 
-Charge les documents Markdown et PDF de `data/sample/`, découpe en sections/passages,
-indexe par TF-IDF cosinus (baseline déterministe avant l'intégration ChromaDB/LLM
-de la semaine 2) et répond avec citations exactes ou abstention hors corpus.
-
-Usage :
-  python src/agent.py "Quels sont les trois artefacts à versionner dans une application IA ?"
-"""
 from __future__ import annotations
 
+import argparse
 import json
-import os
-import re
-import sys
-from dataclasses import asdict, dataclass
+import logging
+import threading
 from pathlib import Path
+from typing import Any
 
-from pypdf import PdfReader
-from sklearn.feature_extraction.text import TfidfVectorizer
-from sklearn.metrics.pairwise import cosine_similarity
+from src.config import (
+    DOSSIER_SAMPLE,
+    RACINE,
+    SEUIL_ABSTENTION,
+    Settings,
+    charger_config,
+)
+from src.indexer import SearchIndex
+from src.ingestion import charger_corpus, charger_passages
+from src.models import Passage
+from src.preprocessing import STOP_WORDS_FR
+from src.ranker import HybridRanker
 
-RACINE = Path(__file__).resolve().parents[1]
-DOSSIER_SAMPLE = RACINE / "data" / "sample"
-SEUIL_ABSTENTION = float(os.environ.get("SEUIL_ABSTENTION", "0.18"))
-
-STOP_WORDS_FR = [
-    "a", "au", "aux", "avec", "ce", "ces", "dans", "de", "des", "du", "elle",
-    "en", "est", "et", "etre", "il", "ils", "je", "la", "le", "les", "leur",
-    "lui", "ma", "mais", "me", "meme", "mes", "moi", "mon", "ne", "nos",
-    "notre", "nous", "on", "ou", "par", "pas", "pour", "qu", "que", "quel",
-    "quelle", "quelles", "quels", "qui", "sa", "sans", "se", "ses", "son",
-    "sont", "sur", "ta", "te", "tes", "toi", "ton", "tu", "un", "une", "vos",
-    "votre", "vous", "y", "à", "être", "d", "l", "n", "s", "c", "j",
+__all__ = [
+    "RACINE",
+    "DOSSIER_SAMPLE",
+    "SEUIL_ABSTENTION",
+    "STOP_WORDS_FR",
+    "Passage",
+    "DocumentAgent",
+    "charger_passages",
+    "rechercher",
+    "reinitialiser_cache",
+    "main",
 ]
 
-
-@dataclass
-class Passage:
-    """Un extrait documentaire avec ses métadonnées de provenance."""
-
-    source: str
-    section: str
-    texte: str
+logger = logging.getLogger(__name__)
+_CACHE_LOCK = threading.Lock()
+_CACHE_INDEX: dict[tuple[Any, ...], SearchIndex] = {}
 
 
-def charger_passages(dossier: Path = DOSSIER_SAMPLE) -> list[Passage]:
-    """Lit les fichiers .md et .pdf d'un dossier et les découpe par section."""
-    passages: list[Passage] = []
-    for fichier in sorted(dossier.iterdir()):
-        if fichier.suffix.lower() == ".md":
-            contenu = fichier.read_text(encoding="utf-8")
-            blocs = re.split(r"(?=^## )", contenu, flags=re.M)
-            for bloc in blocs:
-                bloc_propre = bloc.strip()
-                if not bloc_propre:
-                    continue
-                lignes = bloc_propre.splitlines()
-                titre = lignes[0].lstrip("# ").strip()
-                corps = " ".join(line.strip() for line in lignes[1:] if line.strip()) or titre
-                passages.append(Passage(source=fichier.name, section=titre, texte=corps))
-        elif fichier.suffix.lower() == ".pdf":
-            lecteur = PdfReader(str(fichier))
-            texte_pdf = "\n".join((page.extract_text() or "") for page in lecteur.pages)
-            blocs = re.split(r"(?=Section \d+\s*:)", texte_pdf)
-            for idx, bloc in enumerate(blocs, start=1):
-                bloc_propre = " ".join(bloc.split())
-                if len(bloc_propre) < 20:
-                    continue
-                m = re.match(r"(Section \d+\s*:[^.]+)", bloc_propre)
-                titre = m.group(1).strip() if m else f"Page {idx}"
-                passages.append(Passage(source=fichier.name, section=titre, texte=bloc_propre))
-    return passages
+def _signature_dossier(
+    dossier: Path, recursif: bool
+) -> tuple[tuple[str, int, int], ...]:
+    if not dossier.exists():
+        return ()
+    it = dossier.rglob("*") if recursif else dossier.iterdir()
+    entrees: list[tuple[str, int, int]] = []
+    for p in sorted(it):
+        if p.is_file() and p.suffix.lower() in {".md", ".markdown", ".txt", ".pdf"}:
+            st = p.stat()
+            entrees.append((str(p.relative_to(dossier)), st.st_size, st.st_mtime_ns))
+    return tuple(entrees)
 
 
-def rechercher(question: str, dossier: Path = DOSSIER_SAMPLE, top_k: int = 3) -> dict:
-    """Recherche les passages pertinents et retourne une réponse sourcée ou une abstention."""
-    if not isinstance(question, str) or not question.strip():
-        raise ValueError("La question ne doit pas être vide.")
-    passages = charger_passages(dossier)
+def obtenir_index(
+    dossier: Path = DOSSIER_SAMPLE,
+    mode_chunking: str = "section",
+    recursif: bool = False,
+    settings: Settings | None = None,
+) -> SearchIndex:
+    """Construit ou réutilise en cache l'index de recherche d'un dossier."""
+    cfg = settings or charger_config()
+    cle = (
+        str(dossier.resolve()),
+        _signature_dossier(dossier, recursif),
+        mode_chunking,
+        recursif,
+        cfg.chunk_max_mots,
+        cfg.chunk_overlap_mots,
+        cfg.max_features_word,
+        cfg.max_features_char,
+        cfg.lsa_components,
+        cfg.bm25_k1,
+        cfg.bm25_b,
+    )
+    with _CACHE_LOCK:
+        if cle in _CACHE_INDEX:
+            return _CACHE_INDEX[cle]
+
+    _, passages, _ = charger_corpus(
+        dossier=dossier,
+        mode_chunking=mode_chunking,
+        recursif=recursif,
+        dedupliquer=(mode_chunking == "sliding"),
+        max_mots=cfg.chunk_max_mots,
+        overlap_mots=cfg.chunk_overlap_mots,
+    )
     if not passages:
         raise FileNotFoundError(f"Aucun document exploitable dans {dossier}")
 
-    corpus = [f"{p.section} {p.texte}" for p in passages]
-    vect = TfidfVectorizer(ngram_range=(1, 2), sublinear_tf=True, stop_words=STOP_WORDS_FR)
-    matrice = vect.fit_transform(corpus)
-    q_vec = vect.transform([question])
-    scores = cosine_similarity(q_vec, matrice).ravel()
+    index = SearchIndex(
+        passages=passages,
+        utiliser_stop_words=True,
+        max_features_word=cfg.max_features_word,
+        max_features_char=cfg.max_features_char,
+        lsa_components=cfg.lsa_components,
+        bm25_k1=cfg.bm25_k1,
+        bm25_b=cfg.bm25_b,
+    ).build()
 
-    ordre = scores.argsort()[::-1][:top_k]
-    meilleur_score = float(scores[ordre[0]])
-    sources = [
-        {
-            **asdict(passages[i]),
-            "score": round(float(scores[i]), 4),
-        }
-        for i in ordre
-        if scores[i] > 0
-    ]
+    with _CACHE_LOCK:
+        _CACHE_INDEX[cle] = index
+    return index
 
-    if meilleur_score < SEUIL_ABSTENTION or not sources:
-        return {
-            "question": question,
-            "abstention": True,
-            "reponse": "Information absente du corpus fourni (similarité insuffisante).",
-            "score_max": round(meilleur_score, 4),
-            "citations": [],
-        }
 
-    top = sources[0]
-    return {
-        "question": question,
-        "abstention": False,
-        "reponse": f"D'après {top['source']} ({top['section']}) : {top['texte']}",
-        "score_max": round(meilleur_score, 4),
-        "citations": sources,
-    }
+def reinitialiser_cache() -> None:
+    """Vide le cache mémoire des index construits."""
+    with _CACHE_LOCK:
+        _CACHE_INDEX.clear()
+
+
+class DocumentAgent:
+    """Agent complet gérant indexation, modèles entraînés et requêtes."""
+
+    def __init__(self, settings: Settings | None = None) -> None:
+        self.settings = settings or charger_config()
+        self.index: SearchIndex | None = None
+        self.ranker = HybridRanker.charger_depuis_disque(self.settings)
+
+    def charger(self, forcer_reconstruction: bool = False) -> SearchIndex:
+        """Charge l'index persisté ou construit l'index depuis `data_dir`."""
+        recursif = self.settings.data_dir.resolve() != DOSSIER_SAMPLE.resolve()
+        if (
+            not forcer_reconstruction
+            and (self.settings.index_dir / "search_index.joblib").exists()
+        ):
+            try:
+                self.index = SearchIndex.charger(self.settings.index_dir)
+                return self.index
+            except Exception as exc:
+                logger.warning(
+                    "Index persisté ignoré (%s) : %s", self.settings.index_dir, exc
+                )
+        self.index = obtenir_index(
+            dossier=self.settings.data_dir,
+            mode_chunking=self.settings.chunk_mode,
+            recursif=recursif,
+            settings=self.settings,
+        )
+        return self.index
+
+    def demander(
+        self,
+        question: str,
+        top_k: int | None = None,
+        mode: str | None = None,
+        seuil: float | None = None,
+    ) -> dict[str, Any]:
+        """Traite une question et renvoie la réponse JSON-compatible."""
+        if self.index is None:
+            self.charger()
+        assert self.index is not None
+        rep = self.ranker.repondre(
+            question=question,
+            index=self.index,
+            top_k=top_k,
+            mode=mode,
+            seuil_override=seuil,
+        )
+        return rep.to_dict()
+
+    def etat(self) -> dict[str, Any]:
+        """Retourne l'état courant du moteur, de l'index et du modèle ML."""
+        if self.index is None:
+            self.charger()
+        assert self.index is not None
+        meta = self.index.metadata()
+        meta["mode_defaut"] = self.settings.retrieval_mode
+        meta["seuil_abstention"] = self.settings.seuil_abstention
+        meta["modele_ml_charge"] = self.ranker.model_bundle is not None
+        meta["routeur_domaine_charge"] = self.ranker.domain_bundle is not None
+        if self.ranker.model_bundle is not None:
+            meta["modele_ml_nom"] = self.ranker.model_bundle.get("model_name")
+            meta["modele_ml_lignes"] = self.ranker.model_bundle.get("training_rows")
+            meta["seuil_proba"] = self.ranker.model_bundle.get("threshold")
+        return meta
+
+
+def rechercher(
+    question: str,
+    dossier: Path = DOSSIER_SAMPLE,
+    top_k: int = 3,
+    mode: str | None = None,
+    seuil: float | None = None,
+) -> dict[str, Any]:
+    """Point d'entrée compatible avec le squelette initial (S1-4)."""
+    if not isinstance(question, str) or not question.strip():
+        raise ValueError("La question ne doit pas être vide.")
+    cfg = charger_config()
+    recursif = Path(dossier).resolve() != DOSSIER_SAMPLE.resolve()
+    index = obtenir_index(
+        dossier=Path(dossier),
+        mode_chunking="section",
+        recursif=recursif,
+        settings=cfg,
+    )
+    ranker = HybridRanker.charger_depuis_disque(cfg)
+    rep = ranker.repondre(
+        question=question,
+        index=index,
+        top_k=top_k,
+        mode=mode or "tfidf",
+        seuil_override=seuil,
+    )
+    return rep.to_dict()
 
 
 def main(argv: list[str] | None = None) -> int:
-    args = sys.argv[1:] if argv is None else argv
-    if not args:
-        print('Usage : python src/agent.py "Votre question"')
+    parser = argparse.ArgumentParser(
+        description="Agent de recherche documentaire avec citations et abstention."
+    )
+    parser.add_argument("question", nargs="*", help="Question posée au corpus.")
+    parser.add_argument(
+        "--mode",
+        choices=["tfidf", "bm25", "lsa", "hybrid", "ml"],
+        default="tfidf",
+        help="Stratégie de recherche.",
+    )
+    parser.add_argument("--top-k", type=int, default=3, help="Nombre de citations.")
+    parser.add_argument("--dossier", type=Path, default=DOSSIER_SAMPLE)
+    args = parser.parse_args(argv)
+    if not args.question:
+        parser.print_help()
         return 2
-    resultat = rechercher(" ".join(args))
-    print(json.dumps(resultat, indent=2, ensure_ascii=False))
+    res = rechercher(
+        " ".join(args.question),
+        dossier=args.dossier,
+        top_k=args.top_k,
+        mode=args.mode,
+    )
+    print(json.dumps(res, indent=2, ensure_ascii=False))
     return 0
 
 

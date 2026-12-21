@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Atlas · Recherche documentaire</title>
+<link rel="stylesheet" href="/assets/style.css"><script src="/assets/app.js" defer></script>
+</head>
+<body>
+<header><strong><b>◫</b> Atlas</strong><a href="/docs">API ↗</a></header>
+<main>
+<p class="tag">Hello <span>Amine</span></p>
+<h1>Interroger les documents</h1>
+<form action="/ask" method="post">
+<div class="settings">
+<label>Corpus<select id="corpus"><option value="sample">Documents de référence</option><option value="extended">Guides synthétiques</option></select></label>
+<label>Moteur<select id="mode"><option value="tfidf">TF-IDF français</option><option value="hybrid">Hybride + ML</option><option value="bm25">BM25</option><option value="lsa">LSA</option><option value="ml">ML seul</option></select></label>
+<label>Passages<select id="count"><option>1</option><option>2</option><option selected>3</option><option>4</option><option>5</option></select></label>
+</div>
+<div class="box"><textarea aria-label="Question" id="question" rows="3" required maxlength="500" placeholder="Posez une question en français…"></textarea>
+<div class="line"><button id="example" type="button">Essayer un exemple</button><button id="send">Rechercher ↗</button></div></div>
+</form>
+<p id="info"></p>
+<section aria-live="polite" id="answer"></section>
+<details id="bench"><summary>Comparer les moteurs</summary>
+<p id="note"></p><div class="table"><table><thead><tr><th>Moteur</th><th>R@1</th><th>R@3</th><th>Complet@3</th><th>MRR@3</th><th>Abstention hors corpus</th><th>Faux refus</th><th>P95 (ms)</th></tr></thead><tbody></tbody></table></div>
+<p>R@k mesure la présence d’au moins une source attendue. Complet@3 exige toutes les sources. MRR@3 mesure le rang de la première source correcte. P95 indique le temps de recherche sous lequel se situent environ 95 % des requêtes.</p>
+</details>
+</main></body></html>

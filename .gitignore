@@ -15,3 +15,12 @@ htmlcov/
 *.toc
 *.bbl
 *.blg
+
+# Artefacts reproductibles
+/artifacts/
+/data/generated/
+/data/training/
+.env.*
+!.env.example
+*.joblib
+PROJECT_FULL_CONTEXT*.txt
