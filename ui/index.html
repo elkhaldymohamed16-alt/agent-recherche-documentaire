@@ -1,28 +1,35 @@
 <!doctype html>
 <html lang="fr">
 <head>
-<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Atlas · Recherche documentaire</title>
-<link rel="stylesheet" href="/assets/style.css"><script src="/assets/app.js" defer></script>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,interactive-widget=resizes-content">
+<title>Atlas · Conversation</title>
+<link rel="stylesheet" href="/assets/style.css?v=3">
+<script src="/assets/app.js?v=3" defer></script>
 </head>
 <body>
-<header><strong><b>◫</b> Atlas</strong><a href="/docs">API ↗</a></header>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true"><symbol id="mark" viewBox="0 0 32 32"><path d="M4 6l12 5 12-5v19l-12 5-12-5z" fill="currentColor"/><path d="M16 12v15M5 2l11 5L27 2" stroke="currentColor" fill="none" stroke-width="2"/><path d="M16 11v19" stroke="white" stroke-width="2"/></symbol></svg>
+<header><strong><svg aria-hidden="true"><use href="#mark"/></svg>Atlas</strong>
+<button id="reset"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12h16M12 4v16"/></svg>Nouvelle discussion</button></header>
 <main>
-<p class="tag">Hello <span>Amine</span></p>
-<h1>Interroger les documents</h1>
-<form action="/ask" method="post">
-<div class="settings">
-<label>Corpus<select id="corpus"><option value="sample">Documents de référence</option><option value="extended">Guides synthétiques</option></select></label>
-<label>Moteur<select id="mode"><option value="tfidf">TF-IDF français</option><option value="hybrid">Hybride + ML</option><option value="bm25">BM25</option><option value="lsa">LSA</option><option value="ml">ML seul</option></select></label>
-<label>Passages<select id="count"><option>1</option><option>2</option><option selected>3</option><option>4</option><option>5</option></select></label>
+<section id="intro">
+<div class="logo"><svg aria-hidden="true"><use href="#mark"/></svg></div>
+<p>Hello <span>Amine</span></p>
+<h1>Que cherchez-vous dans vos documents&nbsp;?</h1>
+<div id="ideas">
+<button data-q="Quelle autorité supervise la loi 09-08 au Maroc ?">La loi 09-08 au Maroc</button>
+<button data-q="Quels sont les trois artefacts à versionner dans une application IA ?">Les artefacts à versionner</button>
 </div>
-<div class="box"><textarea aria-label="Question" id="question" rows="3" required maxlength="500" placeholder="Posez une question en français…"></textarea>
-<div class="line"><button id="example" type="button">Essayer un exemple</button><button id="send">Rechercher ↗</button></div></div>
-</form>
-<p id="info"></p>
-<section aria-live="polite" id="answer"></section>
-<details id="bench"><summary>Comparer les moteurs</summary>
-<p id="note"></p><div class="table"><table><thead><tr><th>Moteur</th><th>R@1</th><th>R@3</th><th>Complet@3</th><th>MRR@3</th><th>Abstention hors corpus</th><th>Faux refus</th><th>P95 (ms)</th></tr></thead><tbody></tbody></table></div>
-<p>R@k mesure la présence d’au moins une source attendue. Complet@3 exige toutes les sources. MRR@3 mesure le rang de la première source correcte. P95 indique le temps de recherche sous lequel se situent environ 95 % des requêtes.</p>
-</details>
-</main></body></html>
+</section>
+<section id="chat" role="log" aria-label="Discussion"></section>
+</main>
+<footer>
+<form action="/ask" method="post">
+<textarea rows="1" maxlength="500" id="question" placeholder="Posez votre question…" aria-label="Votre question" required></textarea>
+<div class="bar">
+<label><select aria-label="Modèle de recherche" id="mode">
+<option value="hybrid">Atlas Hybride</option><option value="tfidf">TF-IDF français</option><option value="bm25">BM25</option><option value="lsa">LSA</option><option value="ml">ML seul</option>
+</select><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></label>
+<button id="send" aria-label="Envoyer" disabled><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20V4m-7 7 7-7 7 7"/></svg></button>
+</div></form>
+</footer></body></html>
