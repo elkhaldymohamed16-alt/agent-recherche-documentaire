@@ -4,12 +4,19 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,interactive-widget=resizes-content">
 <title>Atlas · Conversation</title>
-<link rel="stylesheet" href="/assets/style.css?v=3">
-<script src="/assets/app.js?v=3" defer></script>
+<link rel="stylesheet" href="/assets/style.css?v=4">
+<script src="/assets/app.js?v=4" defer></script>
 </head>
 <body>
 <svg width="0" height="0" style="position:absolute" aria-hidden="true"><symbol id="mark" viewBox="0 0 32 32"><path d="M4 6l12 5 12-5v19l-12 5-12-5z" fill="currentColor"/><path d="M16 12v15M5 2l11 5L27 2" stroke="currentColor" fill="none" stroke-width="2"/><path d="M16 11v19" stroke="white" stroke-width="2"/></symbol></svg>
-<header><strong><svg aria-hidden="true"><use href="#mark"/></svg>Atlas</strong>
+<aside id="sidebar" aria-label="Historique">
+<div class="sideTitle"><span>Discussions</span><button id="close" aria-label="Fermer l’historique">×</button></div>
+<nav aria-label="Discussions enregistrées"></nav>
+<p id="empty">Votre première discussion apparaîtra ici.</p>
+<small>Sur ce navigateur uniquement</small>
+</aside>
+<button id="shade" aria-label="Fermer le volet" tabindex="-1"></button>
+<header><div class="brand"><button id="toggle" aria-controls="sidebar" aria-label="Historique"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="4" width="20" height="16" rx="3"/><path d="M9 4v16"/></svg></button><strong><svg aria-hidden="true"><use href="#mark"/></svg>Atlas</strong></div>
 <button id="reset"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12h16M12 4v16"/></svg>Nouvelle discussion</button></header>
 <main>
 <section id="intro">
@@ -23,7 +30,14 @@
 </section>
 <section id="chat" role="log" aria-label="Discussion"></section>
 </main>
+<dialog aria-labelledby="confirmTitle">
+<h2 id="confirmTitle">Supprimer cette discussion ?</h2>
+<p id="deleteName"></p>
+<p>Cette action est définitive.</p>
+<div><button id="cancel">Annuler</button><button id="remove">Supprimer</button></div>
+</dialog>
 <footer>
+<div id="warning" role="status" hidden></div>
 <form action="/ask" method="post">
 <textarea rows="1" maxlength="500" id="question" placeholder="Posez votre question…" aria-label="Votre question" required></textarea>
 <div class="bar">
